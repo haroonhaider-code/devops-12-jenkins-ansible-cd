@@ -1,0 +1,48 @@
+---
+# Deploy a versioned release and flip the 'current' symlink.
+- name: Deploy application release
+  hosts: app_servers
+  become: true
+  vars:
+    app_root: /opt/app
+    app_version: "0"          # overridden by Jenkins -e app_version=<build>
+    artifact_path: target/app.jar
+
+  tasks:
+    - name: Create release folder
+      ansible.builtin.file:
+        path: "{{ app_root }}/releases/{{ app_version }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy artifact into the release folder
+      ansible.builtin.copy:
+        src: "{{ artifact_path }}"
+        dest: "{{ app_root }}/releases/{{ app_version }}/app.jar"
+        mode: "0644"
+
+    - name: Flip current symlink to the new release
+      ansible.builtin.file:
+        src: "{{ app_root }}/releases/{{ app_version }}"
+        dest: "{{ app_root }}/current"
+        state: link
+        force: true
+      notify: Restart app
+
+    - name: Flush handlers so the restart happens before the check
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify the app is healthy
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+        status_code: 200
+      retries: 10
+      delay: 3
+      register: health
+      until: health.status == 200
+
+  handlers:
+    - name: Restart app
+      ansible.builtin.systemd:
+        name: app
+        state: restarted
